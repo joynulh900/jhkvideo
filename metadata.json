@@ -1,0 +1,6 @@
+{
+  "name": "Personal Video Vault",
+  "description": "A secure, private personal video vault to store local video files and links with password protection, categorization, and smooth playback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
