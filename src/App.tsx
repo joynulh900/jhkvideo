@@ -3,11 +3,14 @@ import { motion, AnimatePresence } from 'motion/react';
 import { 
   Film, Search, Lock, Heart, Trash2, Plus, Languages, 
   Video, Info, LogOut, Settings, Trash, Shield, FileVideo, 
-  HardDrive, Menu, X, Play, Clock, Inbox, AlertOctagon, HelpCircle
+  HardDrive, Menu, X, Play, Clock, Inbox, AlertOctagon, HelpCircle, Users
 } from 'lucide-react';
 
-import { VideoItem, Category, Settings as AppSettings } from './types';
-import { getAllVideos, saveVideo, deleteVideoFromDb, getAppSettings, saveAppSettings, requestPersistentStorage } from './utils/db';
+import { VideoItem, Category, Settings as AppSettings, Profile } from './types';
+import { 
+  getAllVideos, saveVideo, deleteVideoFromDb, getAppSettings, saveAppSettings, 
+  requestPersistentStorage, getProfiles, saveProfiles 
+} from './utils/db';
 import { translations } from './utils/translations';
 
 // Components
@@ -17,7 +20,7 @@ import VideoPlayer from './components/VideoPlayer';
 
 // Default playlists / categories
 const DEFAULT_CATEGORIES: Category[] = [
-  { id: 'personal', name: 'Personal', nameBn: 'ব্যক্তিগত', color: 'bg-purple-500' },
+  { id: 'personal', name: 'Personal', nameBn: 'ব্যক্তিগত', color: 'bg-indigo-500' },
   { id: 'family', name: 'Family', nameBn: 'পরিবার', color: 'bg-pink-500' },
   { id: 'travel', name: 'Travel', nameBn: 'ভ্রমণ', color: 'bg-emerald-500' },
   { id: 'friends', name: 'Friends', nameBn: 'বন্ধু', color: 'bg-blue-500' },
@@ -32,6 +35,10 @@ export default function App() {
   // Database states
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  
+  // Custom multi-profiles states
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [activeProfile, setActiveProfile] = useState<Profile | null>(null);
   
   // App UI states
   const [isDbLoading, setIsDbLoading] = useState(true);
@@ -69,14 +76,43 @@ export default function App() {
       const savedSettings = await getAppSettings();
       setSettings(savedSettings);
 
-      // If passcode is not set, we force setup, which translates to isLocked is true,
-      // and LockScreen component handles setup mode.
-      if (savedSettings && savedSettings.isLockEnabled) {
-        setIsLocked(true);
-      } else {
-        // No security set yet, force setup
-        setIsLocked(true);
+      // Fetch or Migrate User profile accounts
+      let savedProfiles = await getProfiles();
+      
+      if (savedProfiles.length === 0 && savedSettings && savedSettings.passcode) {
+        // Migrate legacy single passcode to a profile
+        const defaultAdmin: Profile = {
+          id: 'admin_profile',
+          name: lang === 'bn' ? 'প্রধান এডমিন' : 'Main Admin',
+          passcode: savedSettings.passcode,
+          securityQuestion: savedSettings.securityQuestion || (lang === 'bn' ? 'প্রিয় শখ?' : 'Your primary hobby?'),
+          securityAnswer: savedSettings.securityAnswer || 'secret',
+          avatarColor: 'bg-indigo-600',
+          createdAt: Date.now()
+        };
+        savedProfiles = [defaultAdmin];
+        await saveProfiles(savedProfiles);
+        
+        // Match active profile to newly migrated admin
+        const updatedSettings: AppSettings = {
+          ...savedSettings,
+          activeProfileId: 'admin_profile'
+        };
+        await saveAppSettings(updatedSettings);
+        setSettings(updatedSettings);
       }
+      
+      setProfiles(savedProfiles);
+
+      // Resolve active loaded profile
+      if (savedSettings && savedSettings.activeProfileId) {
+        const found = savedProfiles.find(p => p.id === savedSettings.activeProfileId);
+        setActiveProfile(found || (savedProfiles[0] || null));
+      } else if (savedProfiles.length > 0) {
+        setActiveProfile(savedProfiles[0]);
+      }
+
+      setIsLocked(true);
 
       const savedVideos = await getAllVideos();
       setVideos(savedVideos);
@@ -98,7 +134,11 @@ export default function App() {
 
   // Video operations
   const handleSaveVideo = async (newVideo: VideoItem) => {
-    await saveVideo(newVideo);
+    const videoWithProfile = {
+      ...newVideo,
+      profileId: activeProfile?.id
+    };
+    await saveVideo(videoWithProfile);
     
     // Revoke previous URLs to avoid leak
     videos.forEach(v => {
@@ -153,9 +193,9 @@ export default function App() {
     setSettingsError(null);
     setSettingsSuccess(null);
 
-    if (!settings) return;
+    if (!activeProfile) return;
 
-    if (currentPinInput !== settings.passcode) {
+    if (currentPinInput !== activeProfile.passcode) {
       setSettingsError(lang === 'bn' ? 'বর্তমান পিনটি সঠিক নয়।' : 'Current PIN is incorrect.');
       return;
     }
@@ -165,14 +205,27 @@ export default function App() {
       return;
     }
 
-    const updatedSettings: AppSettings = {
-      ...settings,
-      passcode: newPinInput,
+    const updatedActiveProfile: Profile = {
+      ...activeProfile,
+      passcode: newPinInput
     };
 
+    const updatedProfiles = profiles.map(p => p.id === activeProfile.id ? updatedActiveProfile : p);
+
     try {
-      await saveAppSettings(updatedSettings);
-      setSettings(updatedSettings);
+      await saveProfiles(updatedProfiles);
+      setProfiles(updatedProfiles);
+      setActiveProfile(updatedActiveProfile);
+
+      if (settings) {
+        const updatedSettings: AppSettings = {
+          ...settings,
+          passcode: newPinInput
+        };
+        await saveAppSettings(updatedSettings);
+        setSettings(updatedSettings);
+      }
+
       setSettingsSuccess(lang === 'bn' ? 'পিন সফলভাবে আপডেট করা হয়েছে!' : 'PIN updated successfully!');
       setCurrentPinInput('');
       setNewPinInput('');
@@ -201,9 +254,17 @@ export default function App() {
     };
   };
 
+  // Filter out videos belonging directly to current activeProfile
+  const profileVideos = useMemo(() => {
+    return videos.filter((v) => {
+      // If legacy video has no profileId, assign it to activeProfile id so it remains accessible
+      return !v.profileId || v.profileId === activeProfile?.id;
+    });
+  }, [videos, activeProfile]);
+
   // Filter videos using search and categories
   const filteredVideos = useMemo(() => {
-    return videos.filter((video) => {
+    return profileVideos.filter((video) => {
       const matchesSearch = 
         video.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
         video.description.toLowerCase().includes(searchQuery.toLowerCase());
@@ -213,16 +274,19 @@ export default function App() {
 
       return matchesSearch && matchesCategory && matchesFav;
     });
-  }, [videos, searchQuery, selectedCategory, showOnlyFavorites]);
+  }, [profileVideos, searchQuery, selectedCategory, showOnlyFavorites]);
 
   // Counting videos in each category
   const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: videos.length, favorites: videos.filter(v => v.isFavorite).length };
+    const counts: Record<string, number> = { 
+      all: profileVideos.length, 
+      favorites: profileVideos.filter(v => v.isFavorite).length 
+    };
     DEFAULT_CATEGORIES.forEach((cat) => {
-      counts[cat.id] = videos.filter((v) => v.category === cat.id).length;
+      counts[cat.id] = profileVideos.filter((v) => v.category === cat.id).length;
     });
     return counts;
-  }, [videos]);
+  }, [profileVideos]);
 
   // Dynamic preview handlers (playing/pausing on hover)
   const videoRefsMap = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -261,12 +325,54 @@ export default function App() {
     );
   }
 
+  // Profile Handlers
+  const handleUnlockProfile = async (profile: Profile) => {
+    setActiveProfile(profile);
+    setIsLocked(false);
+    
+    // Update settings payload with the logged-in profile key
+    const currentSettings = settings || { passcode: profile.passcode, isLockEnabled: true };
+    const updatedSettings: AppSettings = {
+      ...currentSettings,
+      activeProfileId: profile.id
+    };
+    await saveAppSettings(updatedSettings);
+    setSettings(updatedSettings);
+  };
+
+  const handleAddProfile = async (newProfile: Profile) => {
+    const updated = [...profiles, newProfile];
+    await saveProfiles(updated);
+    setProfiles(updated);
+  };
+
+  const handleDeleteProfileOnDemand = async (profileId: string) => {
+    const updatedProfiles = profiles.filter(p => p.id !== profileId);
+    await saveProfiles(updatedProfiles);
+    setProfiles(updatedProfiles);
+
+    // Delete all video assets coupled to this specific deleted user ID
+    const videosToDelete = videos.filter(v => v.profileId === profileId);
+    for (const item of videosToDelete) {
+      await deleteVideoFromDb(item.id);
+    }
+
+    const refreshedVideos = await getAllVideos();
+    setVideos(refreshedVideos);
+
+    if (activeProfile?.id === profileId) {
+      setActiveProfile(updatedProfiles[0] || null);
+    }
+  };
+
   if (isLocked) {
     return (
       <LockScreen
         settings={settings}
-        onUnlock={() => setIsLocked(false)}
-        onSettingsSaved={handleSettingsSaved}
+        profiles={profiles}
+        onUnlockProfile={handleUnlockProfile}
+        onAddProfile={handleAddProfile}
+        onDeleteProfile={handleDeleteProfileOnDemand}
         lang={lang}
         setLang={setLang}
       />
@@ -304,6 +410,18 @@ export default function App() {
 
         {/* Global Toolbar and controls */}
         <div className="flex items-center gap-3">
+          {/* Active Profile Badge */}
+          {activeProfile && (
+            <div className="flex items-center gap-1.5 bg-slate-950/80 px-2.5 py-1.5 rounded-xl border border-slate-850">
+              <div className={`w-5 h-5 rounded-full ${activeProfile.avatarColor} flex items-center justify-center text-white font-extrabold text-[9px] uppercase`}>
+                {activeProfile.name.substring(0, 1).toUpperCase()}
+              </div>
+              <span className="text-[11px] font-bold text-slate-200 hidden sm:inline-block max-w-[80px] truncate">
+                {activeProfile.name}
+              </span>
+            </div>
+          )}
+
           {/* Language toggle trigger */}
           <button
             onClick={() => setLang(lang === 'en' ? 'bn' : 'en')}
@@ -523,7 +641,7 @@ export default function App() {
                   exit={{ opacity: 0, height: 0 }}
                   className="overflow-hidden bg-slate-900/40 rounded-2xl border border-slate-850"
                 >
-                  <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6 divide-y md:divide-y-0 md:divide-x divide-slate-850/80">
                     {/* Passcode Reset Settings */}
                     <div className="space-y-4">
                       <div className="flex items-center gap-2">
@@ -542,7 +660,7 @@ export default function App() {
                               value={currentPinInput}
                               onChange={(e) => setCurrentPinInput(e.target.value)}
                               placeholder="••••"
-                              className="w-full text-center bg-slate-950 border border-slate-850 rounded-xl py-2 text-sm font-semibold tracking-widest outline-none"
+                              className="w-full text-center bg-slate-950 border border-slate-850 rounded-xl py-2 text-sm font-semibold tracking-widest outline-none text-white"
                             />
                           </div>
 
@@ -555,7 +673,7 @@ export default function App() {
                               value={newPinInput}
                               onChange={(e) => setNewPinInput(e.target.value)}
                               placeholder="••••"
-                              className="w-full text-center bg-slate-950 border border-slate-850 rounded-xl py-2 text-sm font-semibold tracking-widest outline-none"
+                              className="w-full text-center bg-slate-950 border border-slate-850 rounded-xl py-2 text-sm font-semibold tracking-widest outline-none text-white"
                             />
                           </div>
                         </div>
@@ -565,15 +683,75 @@ export default function App() {
 
                         <button
                           type="submit"
-                          className="px-4 py-2 bg-slate-950 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg text-xs border border-slate-850 font-semibold transition-all cursor-pointer"
+                          className="px-4 py-2.5 bg-slate-950 hover:bg-slate-850 text-slate-350 hover:text-white rounded-xl text-xs border border-slate-850 font-bold transition-all cursor-pointer w-full text-center"
                         >
                           {lang === 'bn' ? 'পিন আপডেট করুন' : 'Change PIN'}
                         </button>
                       </form>
                     </div>
 
+                    {/* Integrated Profiles management section */}
+                    <div className="space-y-4 pt-6 md:pt-0 md:pl-6">
+                      <div className="flex items-center gap-2">
+                        <Users size={16} className="text-emerald-400" />
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                          {lang === 'bn' ? 'ইউজার আইডি প্রোফাইলসমূহ' : 'Manage Profiles'}
+                        </h3>
+                      </div>
+                      
+                      <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
+                        {profiles.map((p) => {
+                          const isActive = p.id === activeProfile?.id;
+                          return (
+                            <div key={p.id} className="flex items-center justify-between p-2 bg-slate-950 border border-slate-850/60 rounded-xl">
+                              <div className="flex items-center gap-2">
+                                <div className={`w-6 h-6 rounded-full ${p.avatarColor} flex items-center justify-center text-white font-extrabold text-[9px] uppercase shadow-sm`}>
+                                  {p.name.substring(0, 1).toUpperCase()}
+                                </div>
+                                <div className="leading-tight">
+                                  <p className="text-xs font-bold text-slate-200">{p.name}</p>
+                                  <p className="text-[8px] font-mono text-slate-500">
+                                    {isActive ? (lang === 'bn' ? 'লগ-ইন করা' : 'Logged In') : (lang === 'bn' ? 'সুরক্ষিত' : 'Encrypted')}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                {!isActive && (
+                                  <button
+                                    onClick={() => {
+                                      if (confirm(lang === 'bn' ? `আপনি কি নিশ্চিত যে '${p.name}' আইডিটি মুছে ফেলবেন? এর ভেতরের সব ভিডিও মুছে যাবে!` : `Are you sure you want to delete profile '${p.name}'? This will wipe all its videos payload!` )) {
+                                        handleDeleteProfileOnDemand(p.id);
+                                      }
+                                    }}
+                                    className="p-1 text-rose-450 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-all cursor-pointer"
+                                    title={lang === 'bn' ? 'মুছে ফেলুন' : 'Delete Account'}
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                )}
+                                {isActive && (
+                                  <span className="text-[8px] text-emerald-400 font-bold bg-emerald-500/10 border border-emerald-500/15 px-1.5 py-0.5 rounded uppercase">
+                                    {lang === 'bn' ? 'সক্রিয়' : 'Active'}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      
+                      <button
+                        onClick={handleLockVault}
+                        className="w-full py-2 bg-slate-950 hover:bg-slate-850 text-slate-350 hover:text-white rounded-xl text-xs border border-slate-850 font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                      >
+                        <Lock size={12} className="text-emerald-400" />
+                        <span>{lang === 'bn' ? 'ইউজার পরিবর্তন / লগআউট' : 'Switch User ID / Logout'}</span>
+                      </button>
+                    </div>
+
                     {/* Industrial PURGE and Clean reset section */}
-                    <div className="space-y-4 border-t border-slate-850 md:border-t-0 md:border-l md:pl-6 pt-6 md:pt-0">
+                    <div className="space-y-4 pt-6 md:pt-0 md:pl-6">
                       <div className="flex items-center gap-2">
                         <AlertOctagon size={16} className="text-rose-400 animate-spin" style={{ animationDuration: '4s' }} />
                         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">{t.resetVault}</h3>
@@ -584,18 +762,18 @@ export default function App() {
                           ⚠️ {t.resetVaultConfirm}
                         </p>
 
-                        <div className="flex gap-2">
+                        <div className="flex flex-col gap-2">
                           <input
                             type="text"
                             value={factoryResetConfirm}
                             onChange={(e) => setFactoryResetConfirm(e.target.value)}
                             placeholder={lang === 'bn' ? "'DELETE' লিখুন" : "Type 'DELETE'"}
-                            className="bg-slate-950 border border-slate-850 focus:border-rose-500 rounded-xl px-3 py-1.5 text-xs outline-none font-mono"
+                            className="w-full bg-slate-950 border border-slate-850 focus:border-rose-500 rounded-xl px-3 py-2 text-xs outline-none font-mono text-white text-center"
                           />
                           <button
                             onClick={handleFactoryReset}
                             disabled={factoryResetConfirm !== 'DELETE'}
-                            className="px-4 py-1.5 bg-rose-500/15 hover:bg-rose-500/20 text-rose-400 border border-rose-500/25 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            className="w-full py-2 bg-rose-500/10 hover:bg-rose-500/15 text-rose-400 border border-rose-500/20 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             {lang === 'bn' ? 'সব মুছে ফেলুন' : 'Wipe Vault'}
                           </button>

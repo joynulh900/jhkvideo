@@ -55,7 +55,19 @@ export const translations = {
     addedOn: "Added on",
     fileSize: "File Size",
     noCategory: "Uncategorized",
-    durationLabel: "Duration"
+    durationLabel: "Duration",
+    profilesTitle: "User Accounts / Profiles (IDs)",
+    profilesBtn: "Manage Profiles",
+    createProfileBtn: "Create New User ID",
+    profileNameLabel: "Profile / ID Name",
+    profileNamePlaceholder: "e.g., Joynol, Work, Private Vault",
+    switchProfileBtn: "Switch User ID",
+    activeProfile: "Active Profile ID",
+    profileDeleted: "Profile ID deleted successfully.",
+    profileCreated: "New User ID created successfully.",
+    pinRequiredToSwitch: "PIN code verification required to switch to this profile.",
+    deleteProfileConfirm: "Are you sure you want to delete this profile and ALL of its associated videos permanently? This cannot be undone.",
+    mainAdminProfile: "Main Admin"
   },
   bn: {
     appTitle: "ব্যক্তিগত ভিডিও ভল্ট",
@@ -113,6 +125,18 @@ export const translations = {
     addedOn: "যোগ করার তারিখ",
     fileSize: "ফাইলের পরিমাপ",
     noCategory: "ক্যাটাগরি ছাড়া",
-    durationLabel: "সময়কাল"
+    durationLabel: "সময়কাল",
+    profilesTitle: "ইউজার অ্যাকাউন্ট / প্রোফাইলসমূহ (IDs)",
+    profilesBtn: "সব প্রোফাইল / আইডি",
+    createProfileBtn: "নতুন ইউজার আইডি তৈরি করুন",
+    profileNameLabel: "প্রোফাইল / আইডির নাম",
+    profileNamePlaceholder: "যেমন: জয়নুল, ব্যক্তিগত ভল্ট, সিক্রেট গ্যালারি",
+    switchProfileBtn: "আইডি পরিবর্তন করুন",
+    activeProfile: "চলতি প্রোফাইল আইডি",
+    profileDeleted: "প্রোফাইল আইডিটি সফলভাবে মুছে ফেলা হয়েছে।",
+    profileCreated: "নতুন ইউজার আইডি সফলভাবে তৈরি হয়েছে।",
+    pinRequiredToSwitch: "এই প্রোফাইলে প্রবেশ করতে পিন কোড ভেরিফিকেশন প্রয়োজন।",
+    deleteProfileConfirm: "আপনি কি নিশ্চিত যে এই প্রোফাইলটি এবং এর সাথে সম্পর্কিত সব ভিডিও চিরতরে মুছে ফেলতে চান? এটি আর ফেরত আনা যাবে না।",
+    mainAdminProfile: "প্রধান এডমিন"
   }
 };

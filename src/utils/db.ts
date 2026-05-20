@@ -1,4 +1,4 @@
-import { VideoItem, Settings } from '../types';
+import { VideoItem, Settings, Profile } from '../types';
 
 const DB_NAME = 'PrivateVideoVaultDB';
 const DB_VERSION = 1;
@@ -199,3 +199,69 @@ export async function getAppSettings(): Promise<Settings | null> {
     };
   });
 }
+
+// ------------------- Profiles Operations -------------------
+
+export async function saveProfiles(profiles: Profile[]): Promise<void> {
+  const db = await initDB();
+  
+  // 1. Save to IndexedDB
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('settings', 'readwrite');
+    const store = transaction.objectStore('settings');
+    const request = store.put(profiles, 'user_profiles');
+
+    request.onsuccess = () => resolve();
+    request.onerror = (e) => reject(e);
+  });
+
+  // 2. Synchronize metadata info for safety backup (excluding passcode PINs for safety)
+  try {
+    const safeProfiles = profiles.map(p => ({ id: p.id, name: p.name, avatarColor: p.avatarColor }));
+    localStorage.setItem('backup_profiles_v1', JSON.stringify(safeProfiles));
+  } catch (err) {
+    console.warn('Backup profiles sync failed:', err);
+  }
+}
+
+export async function getProfiles(): Promise<Profile[]> {
+  const db = await initDB();
+  
+  let profiles: Profile[] = [];
+  try {
+    profiles = await new Promise<Profile[]>((resolve, reject) => {
+      const transaction = db.transaction('settings', 'readonly');
+      const store = transaction.objectStore('settings');
+      const request = store.get('user_profiles');
+
+      request.onsuccess = () => resolve(request.result as Profile[] || []);
+      request.onerror = () => resolve([]);
+    });
+  } catch (err) {
+    console.warn('Profiles fetch error:', err);
+  }
+
+  // Backup fallback restore names/avatars if db fails (empty passcode will force setup PIN)
+  if (profiles.length === 0) {
+    const rawBackup = localStorage.getItem('backup_profiles_v1');
+    if (rawBackup) {
+      try {
+        const parsed = JSON.parse(rawBackup) as { id: string, name: string, avatarColor: string }[];
+        profiles = parsed.map(p => ({
+          id: p.id,
+          name: p.name,
+          passcode: '', // will require resetting or setting PIN
+          securityQuestion: '',
+          securityAnswer: '',
+          avatarColor: p.avatarColor,
+          createdAt: Date.now()
+        }));
+      } catch (err) {
+        console.error('Error parse profiles backup:', err);
+      }
+    }
+  }
+
+  return profiles;
+}
+

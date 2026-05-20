@@ -2,6 +2,7 @@ export type VideoType = 'file' | 'link';
 
 export interface VideoItem {
   id: string;
+  profileId?: string; // Links this video to a specific profile ID
   title: string;
   description: string;
   category: string;
@@ -25,9 +26,20 @@ export interface AppLanguage {
   current: 'en' | 'bn';
 }
 
+export interface Profile {
+  id: string;
+  name: string;
+  passcode: string; // 4-digit PIN
+  securityQuestion: string;
+  securityAnswer: string;
+  avatarColor: string; // e.g. "bg-indigo-500"
+  createdAt: number;
+}
+
 export interface Settings {
-  passcode: string; // Optional Lock screen passcode (hashed or plain saved securely)
+  passcode: string; // Default main admin passcode
   securityQuestion?: string;
   securityAnswer?: string;
   isLockEnabled: boolean;
+  activeProfileId?: string; // Current authenticated user ID
 }
